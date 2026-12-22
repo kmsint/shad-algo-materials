@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Скользящее окно</title>
+<style>
+  :root { --fg:#1f2430; --muted:#6b7280; --accent:#2563eb; --win:#dbeafe; --best:#dcfce7; --best-fg:#16a34a; --bad:#dc2626; --bad-bg:#fee2e2; --bg:#ffffff; --panel:#f5f7fb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .controls { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; background: var(--panel); padding: 10px 12px; border-radius: 8px; }
+  label { display:block; font-size: 14px; }
+  select { font: inherit; padding: 4px 6px; width: 100%; margin-top: 2px; }
+  .buttons { display:flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  button { font: inherit; padding: 8px 12px; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .strip { display:grid; gap: 3px; margin-top: 4px; }
+  .cell { text-align:center; padding: 8px 0; border-radius: 6px; background: var(--panel); font-weight: 600; font-size: 15px; position: relative; }
+  .cell.in { background: var(--win); }
+  .cell.dup { background: var(--bad-bg); color: var(--bad); }
+  .cell.best { box-shadow: inset 0 -4px 0 var(--best-fg); }
+  .marks { display:grid; gap: 3px; height: 20px; font-size: 12px; color: var(--muted); text-align:center; }
+  .idx { display:grid; gap: 3px; font-size: 11px; color: var(--muted); text-align:center; }
+  .panel { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 16px; margin-top: 12px; }
+  .box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; }
+  .box h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
+  .counts { display:flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; min-height: 62px; }
+  .chip { padding: 3px 8px; border-radius: 12px; background: var(--panel); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .chip.dup { background: var(--bad-bg); color: var(--bad); }
+  .stats { font-variant-numeric: tabular-nums; font-size: 14px; }
+  .stats b { display:inline-block; min-width: 2.2em; text-align: right; }
+  .caption { color: var(--fg); font-size: 14px; margin-top: 10px; min-height: 4.4em; background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+  .legend span { display:inline-block; margin-right: 14px; font-size: 13px; color: var(--muted); }
+  .sw { display:inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Скользящее окно: каждый элемент входит и выходит один раз</h1>
+  <div class="controls">
+    <label>Условие на окно
+      <select id="mode">
+        <option value="unique">все элементы различны</option>
+        <option value="k2">не больше 2 различных элементов</option>
+      </select>
+    </label>
+    <label>Массив
+      <select id="preset"></select>
+    </label>
+  </div>
+  <div class="buttons">
+    <button id="step" class="primary">шаг</button>
+    <button id="play">играть</button>
+    <button id="reset">сначала</button>
+  </div>
+  <div class="marks" id="marks"></div>
+  <div class="strip" id="strip"></div>
+  <div class="idx" id="idx"></div>
+  <div class="legend" style="margin-top:6px">
+    <span><i class="sw" style="background:var(--win)"></i>окно [L, R]</span>
+    <span><i class="sw" style="background:var(--bad-bg)"></i>нарушает условие</span>
+    <span><i class="sw" style="background:var(--best-fg)"></i>лучшее окно</span>
+  </div>
+  <div class="panel">
+    <div class="box">
+      <h2>Счётчики в окне (словарь)</h2>
+      <div class="counts" id="counts"></div>
+    </div>
+    <div class="box stats">
+      <h2>Сколько сделано</h2>
+      <div>Шагов правого конца: <b id="rs">0</b> из <span id="n1"></span></div>
+      <div>Шагов левого конца: <b id="ls">0</b> из <span id="n2"></span></div>
+      <div>Всего шагов: <b id="ts">0</b> ≤ 2n = <span id="n3"></span></div>
+      <div>Лучшая длина: <b id="best">0</b></div>
+    </div>
+  </div>
+  <div class="caption" id="caption"></div>
+</div>
+<script>
+// Fixed arrays only: the demo never takes the student's data, so it cannot answer a task.
+const PRESETS = [
+  "ПАРАЛЛЕЛОГРАММ",
+  "ЭКСКАВАТОРЩИК",
+  "ОБОРОНОСПОСОБНОСТЬ",
+];
+const $ = id => document.getElementById(id);
+let ev = [], pos = 0, timer = null, arr = [];
+
+function ok(counts, mode) {
+  const keys = Object.keys(counts).filter(c => counts[c] > 0);
+  if (mode === "unique") return keys.every(c => counts[c] <= 1);
+  return keys.length <= 2;
+}
+
+// Precompute the whole run as events, so «шаг» only replays them.
+function build(s, mode) {
+  const out = [], counts = {};
+  let L = 0, best = 0, bestL = 0, bestR = -1, rs = 0, ls = 0;
+  const snap = (kind, R, text, bad) => out.push({ kind, L, R, counts: { ...counts }, best, bestL, bestR, rs, ls, text, bad });
+  snap("start", -1, "Окно пустое: L = 0, R ещё не сдвигался. Правый конец будет идти вперёд, левый — подтягиваться, когда условие нарушено.", null);
+  for (let R = 0; R < s.length; R++) {
+    const c = s[R];
+    counts[c] = (counts[c] || 0) + 1; rs++;
+    const broken = !ok(counts, mode);
+    snap("right", R, `R → ${R}: в окно вошла «${c}».` + (broken ? " Условие нарушено — теперь двигаем левый конец." : " Условие выполнено."), broken ? c : null);
+    while (!ok(counts, mode)) {
+      const d = s[L];
+      counts[d]--; if (counts[d] === 0) delete counts[d];
+      L++; ls++;
+      const still = !ok(counts, mode);
+      snap("left", R, `L → ${L}: из окна вышла «${d}».` + (still ? " Условие всё ещё нарушено." : " Условие снова выполнено."), still ? c : null);
+    }
+    if (R - L + 1 > best) {
+      best = R - L + 1; bestL = L; bestR = R;
+      snap("best", R, `Окно [${L}, ${R}] длины ${best} — лучшее на этот момент.`, null);
+    }
+  }
+  snap("end", s.length - 1, `Готово. Правый конец сделал ${rs} шагов, левый — ${ls}: вместе не больше 2n = ${2 * s.length}, хотя циклов два. Поэтому окно работает за O(n).`, null);
+  return out;
+}
+
+function grid(el, n) { el.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`; }
+
+function render() {
+  const e = ev[pos], n = arr.length;
+  [$("strip"), $("marks"), $("idx")].forEach(el => grid(el, n));
+  $("strip").innerHTML = arr.map((c, i) => {
+    const inWin = e.R >= 0 && i >= e.L && i <= e.R;
+    const cls = ["cell"];
+    if (inWin) cls.push(e.bad && c === e.bad ? "dup" : "in");
+    if (e.bestR >= 0 && i >= e.bestL && i <= e.bestR) cls.push("best");
+    return `<div class="${cls.join(" ")}">${c}</div>`;
+  }).join("");
+  $("marks").innerHTML = arr.map((_, i) => `<div>${[i === e.L ? "L" : "", i === e.R ? "R" : ""].filter(Boolean).join(" ")}</div>`).join("");
+  $("idx").innerHTML = arr.map((_, i) => `<div>${i}</div>`).join("");
+  const keys = Object.keys(e.counts).sort();
+  $("counts").innerHTML = keys.length
+    ? keys.map(c => `<span class="chip${e.bad && c === e.bad ? " dup" : ""}">${c}: ${e.counts[c]}</span>`).join("")
+    : `<span class="chip">пусто</span>`;
+  $("rs").textContent = e.rs; $("ls").textContent = e.ls; $("ts").textContent = e.rs + e.ls;
+  $("best").textContent = e.best;
+  $("n1").textContent = n; $("n2").textContent = n; $("n3").textContent = 2 * n;
+  $("caption").textContent = e.text;
+  $("step").disabled = pos >= ev.length - 1;
+}
+
+// The caption box takes the height of the longest caption of the run at the current width,
+// so the layout does not jump while stepping.
+function fitCaption() {
+  const cap = $("caption"), probe = cap.cloneNode(false);
+  probe.style.cssText = `position:absolute; visibility:hidden; min-height:0; width:${cap.clientWidth}px`;
+  cap.parentNode.appendChild(probe);
+  let h = 0;
+  for (const e of ev) { probe.textContent = e.text; h = Math.max(h, probe.offsetHeight); }
+  probe.remove();
+  cap.style.minHeight = h + "px";
+}
+
+function stop() { if (timer) { clearInterval(timer); timer = null; } $("play").textContent = "играть"; }
+function reset() {
+  stop();
+  arr = [...PRESETS[+$("preset").value]];
+  ev = build(arr, $("mode").value); pos = 0; render(); fitCaption();
+}
+window.addEventListener("resize", fitCaption);
+$("preset").innerHTML = PRESETS.map((p, i) => `<option value="${i}">${p}</option>`).join("");
+$("step").onclick = () => { stop(); if (pos < ev.length - 1) { pos++; render(); } };
+$("play").onclick = () => {
+  if (timer) { stop(); return; }
+  if (pos >= ev.length - 1) pos = 0;
+  $("play").textContent = "пауза";
+  timer = setInterval(() => { if (pos < ev.length - 1) { pos++; render(); } else stop(); }, 700);
+};
+$("reset").onclick = reset;
+$("mode").onchange = reset;
+$("preset").onchange = reset;
+reset();
+</script>
+</body>
+</html>

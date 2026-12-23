@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Хеш-таблица: цепочки и линейное пробирование</title>
+<style>
+  :root { --fg:#1f2430; --muted:#6b7280; --accent:#2563eb; --cur:#dbeafe; --path:#fef3c7; --path-fg:#b45309; --bad:#dc2626; --bad-bg:#fee2e2; --bg:#ffffff; --panel:#f5f7fb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .controls { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; background: var(--panel); padding: 10px 12px; border-radius: 8px; }
+  label { display:block; font-size: 14px; }
+  select { font: inherit; padding: 4px 6px; width: 100%; margin-top: 2px; }
+  .buttons { display:flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  button { font: inherit; padding: 8px 12px; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .queue { display:flex; flex-wrap: wrap; gap: 6px; align-items:center; font-size: 14px; color: var(--muted); min-height: 30px; }
+  .chip { padding: 3px 8px; border-radius: 12px; background: var(--panel); color: var(--fg); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .chip.next { background: var(--accent); color: #fff; }
+  .chip.done { opacity: .4; }
+  .table { display:grid; gap: 3px; margin-top: 8px; }
+  .head { text-align:center; font-size: 12px; color: var(--muted); }
+  .col { display:flex; flex-direction: column; gap: 3px; min-height: 27px; }
+  .slot { text-align:center; padding: 3px 0; border-radius: 6px; background: var(--panel); font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; min-height: 27px; }
+  .slot.empty { color: transparent; }
+  .slot.path { background: var(--path); color: var(--path-fg); }
+  .slot.cur { background: var(--cur); box-shadow: inset 0 0 0 2px var(--accent); color: var(--fg); }
+  .slot.long { box-shadow: inset 0 -4px 0 var(--bad); }
+  .panel { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 16px; margin-top: 12px; }
+  .box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; font-variant-numeric: tabular-nums; font-size: 14px; }
+  .box h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
+  .box b { display:inline-block; min-width: 2.4em; text-align: right; }
+  .caption { color: var(--fg); font-size: 14px; margin-top: 10px; min-height: 4.4em; background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+  .legend span { display:inline-block; margin-right: 14px; font-size: 13px; color: var(--muted); }
+  @media (max-width: 480px) { .slot { font-size: 12px; } .wrap { padding: 8px; } }
+  .sw { display:inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Хеш-таблица: куда попадают ключи при h(x) = x mod 13</h1>
+  <div class="controls">
+    <label>Как разрешать совпадения
+      <select id="mode">
+        <option value="chain">цепочки</option>
+        <option value="probe">линейное пробирование</option>
+      </select>
+    </label>
+    <label>Ключи
+      <select id="preset"></select>
+    </label>
+  </div>
+  <div class="buttons">
+    <button id="step" class="primary">вставить следующий</button>
+    <button id="play">играть</button>
+    <button id="reset">сначала</button>
+  </div>
+  <div class="queue" id="queue"></div>
+  <div class="table" id="heads"></div>
+  <div class="table" id="table"></div>
+  <div class="legend" style="margin-top:6px">
+    <span><i class="sw" style="background:var(--cur);box-shadow:inset 0 0 0 2px var(--accent)"></i>только что вставлен</span>
+    <span><i class="sw" style="background:var(--path)"></i>с чем сравнили по дороге</span>
+    <span><i class="sw" style="background:var(--bad)"></i>самая длинная цепочка или кластер</span>
+  </div>
+  <div class="panel">
+    <div class="box">
+      <h2>Заполнение</h2>
+      <div>Ключей: <b id="n">0</b> из <span id="total"></span>, корзин m = 13</div>
+      <div>Коэффициент заполнения α = n / m: <b id="alpha">0</b></div>
+      <div id="longLabel">Самая длинная цепочка: <b id="long">0</b></div>
+    </div>
+    <div class="box">
+      <h2>Сколько сравнений</h2>
+      <div>При последней вставке: <b id="last">0</b></div>
+      <div>Всего за все вставки: <b id="sum">0</b></div>
+      <div>В среднем на вставку: <b id="avg">0</b></div>
+    </div>
+  </div>
+  <div class="caption" id="caption"></div>
+</div>
+<script>
+// Fixed keys only: the demo never takes the student's data, so it cannot answer a task.
+const M = 13;
+const PRESETS = [
+  { name: "разные ключи", keys: [27, 64, 5, 91, 38, 72, 13, 50, 86, 19, 44] },
+  { name: "все кратны 13", keys: [13, 26, 39, 52, 65, 78, 91, 104, 117, 130, 143] },
+  { name: "ключи с близкими остатками", keys: [20, 21, 33, 22, 47, 8, 35, 9, 23, 60, 48] },
+];
+const $ = id => document.getElementById(id);
+const fmt = x => (Math.round(x * 100) / 100).toString().replace(".", ",");
+let ev = [], pos = 0, timer = null, keys = [];
+
+// Longest run of occupied cells, the table read as a ring (probing wraps around).
+function longestCluster(cells) {
+  if (cells.every(c => c !== null)) return { len: M, start: 0 };
+  let best = { len: 0, start: -1 };
+  const first = cells.findIndex(c => c === null);
+  for (let s = 1; s <= M; s++) {
+    const i = (first + s) % M;
+    if (cells[i] === null) continue;
+    if (cells[(i - 1 + M) % M] !== null) continue;
+    let len = 0;
+    while (cells[(i + len) % M] !== null) len++;
+    if (len > best.len) best = { len, start: i };
+  }
+  return best;
+}
+
+// Precompute the whole run as events, so the buttons only replay them.
+function build(ks, mode) {
+  const out = [];
+  const chains = Array.from({ length: M }, () => []);
+  const cells = Array(M).fill(null);
+  let sum = 0;
+  const snap = (i, text, cur, path, last) => out.push({
+    i, text, cur, path, last, sum,
+    chains: chains.map(c => c.slice()), cells: cells.slice(),
+  });
+  snap(0, mode === "chain"
+    ? "Таблица из 13 корзин, в каждой — цепочка ключей. Ключ x идёт в корзину x mod 13; чтобы не вставить его дважды, сначала сравниваем его со всей цепочкой."
+    : "Таблица из 13 ячеек, в каждой не больше одного ключа. Ключ x пробует ячейку x mod 13; если она занята, идёт в следующую, по кругу, пока не найдёт пустую.",
+    null, [], 0);
+  ks.forEach((x, idx) => {
+    const h = x % M;
+    if (mode === "chain") {
+      const cmp = chains[h].length;
+      const path = chains[h].map((_, j) => [h, j]);
+      chains[h].push(x); sum += cmp;
+      snap(idx + 1, `${x} mod 13 = ${h}. ` + (cmp === 0
+        ? "Корзина пуста: сравнений нет, ключ лёг первым."
+        : `В корзине уже ${cmp} ${plural(cmp, "ключ", "ключа", "ключей")}: ${cmp} ${plural(cmp, "сравнение", "сравнения", "сравнений")}, потом ключ встаёт в конец цепочки.`),
+        [h, chains[h].length - 1], path, cmp);
+    } else {
+      const path = [];
+      let j = h;
+      while (cells[j] !== null) { path.push([j, 0]); j = (j + 1) % M; }
+      cells[j] = x; sum += path.length;
+      snap(idx + 1, `${x} mod 13 = ${h}. ` + (path.length === 0
+        ? "Ячейка свободна: ключ лёг сразу."
+        : `Заняты ячейки ${path.map(p => p[0]).join(", ")}: ${path.length} ${plural(path.length, "лишняя проба", "лишние пробы", "лишних проб")}, ключ лёг в ячейку ${j}. Занятые ячейки подряд — это кластер: всё, что попадёт в него, будет ползти до его конца.`),
+        [j, 0], path, path.length);
+    }
+  });
+  const n = ks.length, avg = sum / n;
+  // A fractional count takes the genitive singular: «0,27 сравнения», «5 сравнений».
+  const word = Number.isInteger(avg) ? plural(avg, "сравнение", "сравнения", "сравнений") : "сравнения";
+  out[out.length - 1].text += ` Всё вставлено: α = ${fmt(n / M)}, в среднем ${fmt(avg)} ${word} на ключ.`;
+  return out;
+}
+
+function plural(k, one, few, many) {
+  const d = k % 10, dd = k % 100;
+  if (d === 1 && dd !== 11) return one;
+  if (d >= 2 && d <= 4 && (dd < 12 || dd > 14)) return few;
+  return many;
+}
+
+function grid(el) { el.style.gridTemplateColumns = `repeat(${M}, minmax(0, 1fr))`; }
+
+function render() {
+  const e = ev[pos], mode = $("mode").value;
+  grid($("heads")); grid($("table"));
+  $("heads").innerHTML = Array.from({ length: M }, (_, i) => `<div class="head">${i}</div>`).join("");
+  const isPath = (c, r) => e.path.some(p => p[0] === c && p[1] === r);
+  const isCur = (c, r) => e.cur && e.cur[0] === c && e.cur[1] === r;
+  let longLen, longCols;
+  if (mode === "chain") {
+    longLen = Math.max(...e.chains.map(c => c.length));
+    longCols = e.chains.map(c => longLen > 1 && c.length === longLen);
+    $("table").innerHTML = e.chains.map((c, ci) => `<div class="col">${c.map((x, r) => {
+      const cls = ["slot"];
+      if (isCur(ci, r)) cls.push("cur"); else if (isPath(ci, r)) cls.push("path");
+      if (longCols[ci]) cls.push("long");
+      return `<div class="${cls.join(" ")}">${x}</div>`;
+    }).join("")}</div>`).join("");
+    $("longLabel").firstChild.textContent = "Самая длинная цепочка: ";
+  } else {
+    const cl = longestCluster(e.cells);
+    longLen = cl.len;
+    const inLong = i => cl.len > 1 && ((i - cl.start + M) % M) < cl.len;
+    $("table").innerHTML = e.cells.map((x, ci) => {
+      const cls = ["slot"];
+      if (x === null) cls.push("empty");
+      else if (isCur(ci, 0)) cls.push("cur"); else if (isPath(ci, 0)) cls.push("path");
+      if (x !== null && inLong(ci)) cls.push("long");
+      return `<div class="col"><div class="${cls.join(" ")}">${x === null ? "·" : x}</div></div>`;
+    }).join("");
+    $("longLabel").firstChild.textContent = "Самый длинный кластер: ";
+  }
+  $("queue").innerHTML = "Очередь: " + keys.map((x, i) =>
+    `<span class="chip${i < e.i ? " done" : i === e.i ? " next" : ""}">${x}</span>`).join("");
+  $("n").textContent = e.i; $("total").textContent = keys.length;
+  $("alpha").textContent = fmt(e.i / M);
+  $("long").textContent = longLen;
+  $("last").textContent = e.last; $("sum").textContent = e.sum;
+  $("avg").textContent = e.i ? fmt(e.sum / e.i) : "0";
+  $("caption").textContent = e.text;
+  $("step").disabled = pos >= ev.length - 1;
+}
+
+// The caption takes the height of the longest caption over both modes and every key set, and the table
+// the height of its tallest state in the current mode, so stepping never moves the layout. The iframe in
+// the course is as tall as the tallest mode (chains); in probing mode the spare room stays at the bottom.
+function fitHeights() {
+  const cap = $("caption"), probe = cap.cloneNode(false);
+  probe.style.cssText = `position:absolute; visibility:hidden; min-height:0; width:${cap.clientWidth}px`;
+  cap.parentNode.appendChild(probe);
+  const mode = $("mode").value, keepEv = ev, keepPos = pos, keepKeys = keys;
+  let h = 0, th = 0;
+  for (const m of ["chain", "probe"]) for (const p of PRESETS) {
+    for (const e of build(p.keys, m)) { probe.textContent = e.text; h = Math.max(h, probe.offsetHeight); }
+  }
+  probe.remove();
+  $("table").style.minHeight = "0";
+  for (const p of PRESETS) {
+    keys = p.keys; ev = build(keys, mode); pos = ev.length - 1; render();
+    th = Math.max(th, $("table").offsetHeight);
+  }
+  ev = keepEv; pos = keepPos; keys = keepKeys; render();
+  cap.style.minHeight = h + "px";
+  $("table").style.minHeight = th + "px";
+}
+
+function stop() { if (timer) { clearInterval(timer); timer = null; } $("play").textContent = "играть"; }
+function reset() {
+  stop();
+  keys = PRESETS[+$("preset").value].keys;
+  ev = build(keys, $("mode").value); pos = 0; render(); fitHeights();
+}
+window.addEventListener("resize", fitHeights);
+$("preset").innerHTML = PRESETS.map((p, i) => `<option value="${i}">${p.name}</option>`).join("");
+$("step").onclick = () => { stop(); if (pos < ev.length - 1) { pos++; render(); } };
+$("play").onclick = () => {
+  if (timer) { stop(); return; }
+  if (pos >= ev.length - 1) pos = 0;
+  $("play").textContent = "пауза";
+  timer = setInterval(() => { if (pos < ev.length - 1) { pos++; render(); } else stop(); }, 900);
+};
+$("reset").onclick = reset;
+$("mode").onchange = reset;
+$("preset").onchange = reset;
+reset();
+</script>
+</body>
+</html>

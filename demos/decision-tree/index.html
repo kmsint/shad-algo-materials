@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Дерево решений: нижняя оценка сортировки</title>
+<style>
+  :root { --fg:#1f2430; --muted:#6b7280; --accent:#2563eb; --bg:#ffffff; --panel:#f5f7fb;
+          --leaf:#86efac; --node:#dbeafe; --cur:#dc2626; --dead:#e5e7eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
+  .controls { background: var(--panel); padding: 10px 12px; border-radius: 8px; }
+  .buttons { display:flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; align-items: center; }
+  .buttons:last-child { margin-bottom: 0; }
+  .buttons h2 { margin: 0; width: 100%; }
+  button { font: inherit; padding: 8px 12px; min-height: 40px; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.sel { background: var(--node); box-shadow: inset 0 0 0 2px var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .chips { display:flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+  .chip { padding: 3px 8px; border-radius: 12px; background: var(--panel); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .chip.dead { background: transparent; color: #9ca3af; text-decoration: line-through; }
+  .stat { font-size: 14px; color: var(--muted); margin: 4px 0; }
+  .stat b { color: var(--fg); }
+  .treebox { border: 1px solid #e5e7eb; border-radius: 8px; padding: 4px; margin-top: 6px; overflow-x: auto; }
+  svg { display:block; width:100%; max-width: 420px; margin: 0 auto; height:auto; }
+  svg text { font: 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--fg); text-anchor: middle; dominant-baseline: central; }
+  svg .edge { stroke: #9ca3af; stroke-width: 1.5; fill: none; }
+  svg .el { font-size: 11px; fill: var(--muted); }
+  svg .stub { fill: #fff; stroke: #9ca3af; stroke-dasharray: 3 3; }
+  svg .nd { fill: var(--node); stroke: var(--accent); }
+  svg .lf { fill: var(--leaf); stroke: #16a34a; }
+  svg .cur { stroke: var(--cur); stroke-width: 3; }
+  .caption { font-size: 14px; margin-top: 8px; background: var(--panel); border-radius: 8px; padding: 8px 10px; min-height: 5.6em; }
+  .note { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  [hidden] { display:none !important; }
+  .tabs { margin-bottom: 10px; }
+  input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--accent); }
+  .nline { display:flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+  .nline b { font-size: 16px; }
+  .bars { display:grid; gap: 8px; margin-top: 6px; }
+  .brow .lab { display:flex; justify-content: space-between; gap: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .brow .lab b { white-space: nowrap; }
+  .track { height: 14px; background: var(--panel); border-radius: 4px; overflow: hidden; margin-top: 2px; }
+  .fill { height: 100%; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Дерево решений и нижняя оценка сортировки</h1>
+  <div class="buttons tabs">
+    <button id="tab1" class="sel" aria-pressed="true">Три элемента</button>
+    <button id="tab2" aria-pressed="false">Оценка для n</button>
+  </div>
+  <div id="p1">
+  <div class="controls">
+    <div class="buttons" id="qs"><h2>Что сравнить</h2></div>
+    <div class="buttons"><h2>Ответ</h2><button id="yes">да</button><button id="no">нет</button><button id="back">назад</button></div>
+    <div class="buttons"><button id="reset">Сбросить</button><button id="full">Показать всё дерево</button></div>
+  </div>
+  <div class="chips" id="perms"></div>
+  <div class="stat" id="stat"></div>
+  <div class="treebox"><svg id="tree" role="img" aria-label="Дерево решений"></svg></div>
+  <div class="caption" id="caption"></div>
+  <div class="note">Любое дерево для трёх элементов имеет высоту не меньше 3: у него 6 листьев, а на высоте 2 их не больше 2² = 4. Лист «acb» читается как a &lt; c &lt; b.</div>
+  </div>
+  <div id="p2" hidden>
+  <div class="nline"><label for="n">Число элементов</label><span>n = <b id="nval"></b></span></div>
+  <input type="range" id="n" min="2" max="20" step="1" value="8">
+  <div class="stat" id="fact"></div>
+  <div class="bars" id="bars"></div>
+  <div class="note">Лист на глубине h даёт не больше 2<sup>h</sup> исходов, а нужно n! разных. Все три числа растут как n·log n.</div>
+  </div>
+</div>
+<script>
+// The first part works on three fixed elements; the second one is a plain formula table.
+// The demo takes no data from the student, so it cannot answer a course task.
+const LETTERS = ["a", "b", "c"];
+const PAIRS = [[0, 1], [0, 2], [1, 2]];   // «a < b?», «a < c?», «b < c?»
+const pairName = ([i, j]) => `${LETTERS[i]} < ${LETTERS[j]}?`;
+const pairKey = p => p[0] + "" + p[1];
+
+// A permutation is the ascending order of the elements, e.g. "bac" means b < a < c.
+function allPerms() {
+  const r = [];
+  for (const x of "abc") for (const y of "abc") for (const z of "abc") if (x !== y && x !== z && y !== z) r.push(x + y + z);
+  return r;
+}
+const permText = p => p.split("").join(" < ");
+// Answer to «x < y?» in the order p: the index of x is before the index of y.
+const holds = (p, [i, j]) => p.indexOf(LETTERS[i]) < p.indexOf(LETTERS[j]);
+// A question whose answer is the same for all remaining orders carries no information.
+const determined = (perms, q) => perms.every(p => holds(p, q) === holds(perms[0], q));
+
+function makeNode(perms, parent) { return { perms, parent, q: null, kids: { yes: null, no: null } }; }
+function filter(node, ans) { return node.perms.filter(p => holds(p, node.q) === (ans === "yes")); }
+
+// Complete tree: insertion sort. Compare a with b, then insert c: first against the larger of the two,
+// then against the smaller one (the first of these questions that still splits the orders).
+function insertionOrder(perms) {
+  if (!determined(perms, [0, 1])) return [[0, 1]];
+  const [small, large] = holds(perms[0], [0, 1]) ? [0, 1] : [1, 0];
+  return [[large, 2], [small, 2]];
+}
+function fullTree(perms, parent) {
+  const node = makeNode(perms, parent);
+  if (perms.length > 1) {
+    node.q = insertionOrder(perms).find(q => !determined(perms, q));
+    for (const ans of ["yes", "no"]) node.kids[ans] = fullTree(filter(node, ans), node);
+  }
+  return node;
+}
+
+const height = n => n.q ? 1 + Math.max(...["yes", "no"].map(a => n.kids[a] ? height(n.kids[a]) : 0)) : 0;
+const depth = n => n.parent ? 1 + depth(n.parent) : 0;
+
+// Exact values for the second part. ceil(log2 m) for an integer m >= 1 is the bit length of m - 1.
+function fact(n) { let f = 1n; for (let k = 2n; k <= BigInt(n); k++) f *= k; return f; }
+const bitLen = m => (m === 0n ? 0 : m.toString(2).length);
+const ceilLog2 = m => bitLen(m - 1n);
+function bounds(n) {
+  const f = fact(n);
+  return { f, lower: ceilLog2(f), merge: n * ceilLog2(BigInt(n)), nlogn: n * Math.log2(n) };
+}
+// Cross-check of ceil(log2 n!) by direct doubling: the least k with 2^k >= n!.
+function lowerSlow(n) { const f = fact(n); let k = 0, p = 1n; while (p < f) { p *= 2n; k++; } return k; }
+for (let n = 2; n <= 20; n++) if (bounds(n).lower !== lowerSlow(n)) console.error("ceil(log2 n!) mismatch at n =", n);
+
+window.TREE_DEMO = { allPerms, holds, determined, fullTree, height, bounds, lowerSlow };
+
+const $ = id => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+let root, cur, showFull = false, fullRoot = null;
+
+// Layout: one slot of the grid per leaf (or per not-yet-explored branch), parents centred over their kids.
+const SLOT = 56, LEVEL = 62, PADX = 6, TOP = 18, W = 6 * SLOT + 2 * PADX, H = 3 * LEVEL + 2 * TOP;
+function layout(node, left, d, items) {
+  const me = { node, d, x: 0 };
+  items.push(me);
+  if (!node.q) { me.x = left + 0.5; return { w: 1, x: me.x, me }; }
+  const kids = [];
+  let w = 0;
+  for (const ans of ["yes", "no"]) {
+    const kid = node.kids[ans];
+    if (kid) { const r = layout(kid, left + w, d + 1, items); kids.push({ ans, x: r.x, d: d + 1, w: r.w, ref: r.me }); w += r.w; }
+    else { kids.push({ ans, x: left + w + 0.5, d: d + 1, w: 1, stub: true }); w += 1; }
+  }
+  me.x = (kids[0].x + kids[1].x) / 2;
+  me.kids = kids;
+  return { w, x: me.x, me };
+}
+
+function el(name, attrs, text) {
+  const e = document.createElementNS(SVGNS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function drawTree(top, highlight) {
+  const svg = $("tree"), items = [];
+  layout(top, 0, 0, items);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.replaceChildren();
+  const px = x => PADX + x * SLOT, py = d => TOP + d * LEVEL;
+  const edges = el("g", {}), nodes = el("g", {});
+  svg.append(edges, nodes);
+  for (const it of items) {
+    const n = it.node, x = px(it.x), y = py(it.d);
+    for (const k of it.kids || []) {
+      const kx = px(k.x), ky = py(k.d);
+      edges.append(el("path", { class: "edge", d: `M${x} ${y + 13} L${kx} ${ky - 13}` }));
+      edges.append(el("text", { class: "el", x: (x + kx) / 2 + (k.ans === "yes" ? -9 : 9), y: (y + ky) / 2 }, k.ans === "yes" ? "да" : "нет"));
+      if (k.stub) nodes.append(el("rect", { class: "stub", x: kx - 14, y: ky - 13, width: 28, height: 26, rx: 6 }));
+      if (k.stub) nodes.append(el("text", { x: kx, y: ky }, "?"));
+    }
+    const leaf = n.perms.length === 1;
+    const label = leaf ? n.perms[0] : n.q ? pairName(n.q) : "?";
+    const w = leaf ? 46 : 56;
+    const cls = (leaf ? "lf" : "nd") + (n === highlight ? " cur" : "");
+    nodes.append(el("rect", { class: cls, x: x - w / 2, y: y - 13, width: w, height: 26, rx: 6 }));
+    nodes.append(el("text", { x, y }, label));
+  }
+}
+
+function pathText(node) {
+  const steps = [];
+  for (let n = node; n.parent; n = n.parent) {
+    const p = n.parent, ans = p.kids.yes === n ? "да" : "нет";
+    steps.unshift(`${pairName(p.q)} — ${ans}`);
+  }
+  return steps.length ? steps.join("; ") : "вопросов ещё не было";
+}
+
+function render() {
+  const top = showFull ? fullRoot : root, node = showFull ? null : cur;
+  const perms = showFull ? [] : cur.perms, all = allPerms();
+  $("perms").innerHTML = all.map(p => `<span class="chip${showFull || perms.includes(p) ? "" : " dead"}">${permText(p)}</span>`).join("");
+  drawTree(top, node);
+  $("qs").querySelectorAll("button").forEach((b, i) => {
+    const q = PAIRS[i];
+    b.disabled = showFull || cur.perms.length < 2 || determined(cur.perms, q) || (cur.q && (cur.kids.yes || cur.kids.no) && pairKey(cur.q) !== pairKey(q));
+    b.classList.toggle("sel", !showFull && !!cur.q && pairKey(cur.q) === pairKey(q));
+  });
+  $("yes").disabled = $("no").disabled = showFull || !cur.q;
+  $("back").disabled = showFull || !cur.parent;
+  $("full").disabled = showFull;
+  if (showFull) {
+    $("stat").innerHTML = `Полное дерево: листьев <b>6</b>, высота <b>${height(fullRoot)}</b>. «Сбросить» вернёт к вашему дереву.`;
+    $("caption").textContent = "Дерево сортировки вставками: у каждого порядка свой лист, самый длинный путь — 3 вопроса.";
+    return;
+  }
+  const d = depth(cur), h = height(root);
+  $("stat").innerHTML = `Подходит порядков: <b>${perms.length}</b> из 6. Вопросов на этом пути: <b>${d}</b>. Высота построенной части: <b>${h}</b>.`;
+  let msg;
+  if (perms.length === 1) msg = `Порядок найден: ${permText(perms[0])}. Это лист. Нажмите «назад», чтобы разобрать другую ветку.`;
+  else if (!cur.q) msg = `Осталось ${perms.length} порядка(ов). Выберите пару для сравнения. Недоступна пара, ответ на которую уже известен.`;
+  else msg = `Задан вопрос «${pairName(cur.q)}». Какой ответ вы получили: да или нет?`;
+  $("caption").textContent = `Путь: ${pathText(cur)}. ${msg}`;
+}
+
+function answer(ans) {
+  if (showFull || !cur.q) return;
+  if (!cur.kids[ans]) cur.kids[ans] = makeNode(filter(cur, ans), cur);
+  cur = cur.kids[ans];
+  render();
+}
+function reset() { root = makeNode(allPerms(), null); cur = root; showFull = false; render(); }
+
+$("qs").insertAdjacentHTML("beforeend", PAIRS.map((p, i) => `<button data-i="${i}">${pairName(p)}</button>`).join(""));
+$("qs").querySelectorAll("button").forEach((b, i) => { b.onclick = () => { if (!showFull) { cur.q = PAIRS[i]; render(); } }; });
+$("yes").onclick = () => answer("yes");
+$("no").onclick = () => answer("no");
+$("back").onclick = () => { if (!showFull && cur.parent) { cur = cur.parent; render(); } };
+$("reset").onclick = reset;
+$("full").onclick = () => { fullRoot = fullTree(allPerms(), null); showFull = true; render(); };
+
+function renderBounds() {
+  const n = +$("n").value, b = bounds(n), max = b.merge;
+  $("nval").textContent = n;
+  $("fact").innerHTML = `n! = <b>${b.f.toLocaleString("ru-RU")}</b> возможных порядков`;
+  const rows = [
+    ["⌈log₂ n!⌉ — нижняя оценка", String(b.lower), b.lower, "#2563eb"],
+    ["n·⌈log₂ n⌉ — сортировка слиянием", String(b.merge), b.merge, "#fdba74"],
+    ["n·log₂ n", b.nlogn.toFixed(1).replace(".", ","), b.nlogn, "#93c5fd"],
+  ];
+  $("bars").innerHTML = rows.map(([t, v, x, c]) =>
+    `<div class="brow"><div class="lab"><span>${t}</span><b>${v}</b></div><div class="track"><div class="fill" style="width:${(100 * x / max).toFixed(1)}%;background:${c}"></div></div></div>`).join("");
+}
+$("n").oninput = renderBounds;
+function tab(k) {
+  $("p1").hidden = k !== 1; $("p2").hidden = k !== 2;
+  for (const i of [1, 2]) { $("tab" + i).classList.toggle("sel", i === k); $("tab" + i).setAttribute("aria-pressed", i === k); }
+}
+$("tab1").onclick = () => tab(1);
+$("tab2").onclick = () => tab(2);
+reset();
+renderBounds();
+</script>
+</body>
+</html>

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разбиение: Ломуто, Хоар, три части</title>
+<style>
+  :root { --fg:#1f2430; --muted:#6b7280; --accent:#2563eb; --bg:#ffffff; --panel:#f5f7fb;
+          --pivot:#1f2430; --less:#93c5fd; --geq:#fdba74; --eq:#86efac; --unseen:#e5e7eb; --cur:#dc2626; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  .controls { display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 16px; background: var(--panel); padding: 10px 12px; border-radius: 8px; }
+  label { display:block; font-size: 14px; min-width: 0; }
+  select { font: inherit; padding: 6px; width: 100%; margin-top: 2px; }
+  .buttons { display:flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  button { font: inherit; padding: 8px 12px; min-height: 40px; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display:grid; gap: 3px; }
+  .vals { font-size: 13px; font-weight: 600; text-align:center; font-variant-numeric: tabular-nums; }
+  .plot { position: relative; height: 132px; }
+  .plot .row { height: 100%; align-items: end; }
+  .bar { border-radius: 4px 4px 0 0; background: var(--unseen); }
+  .bar.pivot { background: var(--pivot); }
+  .bar.less { background: var(--less); }
+  .bar.geq { background: var(--geq); }
+  .bar.eq { background: var(--eq); }
+  .bar.cur { box-shadow: 0 0 0 3px var(--cur); }
+  .pline { position:absolute; left:0; right:0; border-top: 2px dashed var(--pivot); pointer-events:none; }
+  .pline span { position:absolute; right:0; top:-17px; font-size: 12px; background:#fff; padding: 0 3px; }
+  .idx { font-size: 11px; color: var(--muted); text-align:center; }
+  .marks { font-size: 12px; font-weight: 600; text-align:center; color: var(--accent); min-height: 17px; }
+  .legend { margin-top: 6px; }
+  .legend span { display:inline-block; margin-right: 12px; font-size: 13px; color: var(--muted); }
+  .sw { display:inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+  .panel { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; margin-top: 10px; }
+  .box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; font-size: 14px; font-variant-numeric: tabular-nums; min-width: 0; }
+  .box h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
+  .box b { display:inline-block; min-width: 2.2em; text-align: right; }
+  .caption { font-size: 14px; margin-top: 10px; min-height: 4.4em; background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Разбиение: как схемы делят массив</h1>
+  <div class="controls">
+    <label>Схема
+      <select id="scheme"></select>
+    </label>
+    <label>Массив
+      <select id="preset"></select>
+    </label>
+  </div>
+  <div class="buttons">
+    <button id="step" class="primary">шаг</button>
+    <button id="back">назад</button>
+    <button id="play">играть</button>
+    <button id="reset">сначала</button>
+  </div>
+  <div class="vals row" id="vals"></div>
+  <div class="plot"><div class="row" id="bars"></div><div class="pline" id="pline"><span id="plabel"></span></div></div>
+  <div class="idx row" id="idx"></div>
+  <div class="marks row" id="marks"></div>
+  <div class="legend" id="legend"></div>
+  <div class="panel">
+    <div class="box">
+      <h2>Сколько сделано</h2>
+      <div>Сравнений с опорным: <b id="cmp">0</b></div>
+      <div>Обменов: <b id="sw">0</b></div>
+    </div>
+    <div class="box" id="resbox">
+      <h2>Как разделился массив</h2>
+      <div id="split">Дойдите до конца разбиения.</div>
+      <div id="total"></div>
+    </div>
+  </div>
+  <div class="caption" id="caption"></div>
+</div>
+<script>
+// Fixed arrays only: the demo takes no data from the student, so it cannot answer a task.
+const PRESETS = [
+  { name: "отсортирован", a: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { name: "все равны", a: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5] },
+  { name: "три значения", a: [1, 2, 0, 2, 1, 0, 0, 2, 1, 2, 0, 1] },
+  { name: "случайный", a: [7, 3, 11, 2, 9, 5, 12, 1, 8, 4, 10, 6] },
+];
+const SCHEMES = [
+  { id: "lomuto", name: "Ломуто (опорный — первый)" },
+  { id: "hoare", name: "Хоар (опорный — из середины)" },
+  { id: "three", name: "Три части (опорный — из середины)" },
+];
+
+// One run of one partition of the whole array as a list of events. Every event stores the array after the
+// step, the counters, the pointers and the element that was just handled («cur»).
+function buildLomuto(src) {
+  const a = src.slice(), n = a.length, lo = 0, hi = n - 1, p = a[lo], ev = [];
+  let i = lo, cmp = 0, sw = 0;
+  const push = (kind, j, cur, text, split) => ev.push({ kind, a: a.slice(), cmp, sw, ptr: [i, j], cur, p, text, split });
+  push("start", lo + 1, -1, `Опорный p = a[0] = ${p}. Зоны: опорный (тёмный), «меньше p» (синяя), «не меньше p» (оранжевая), непросмотренные (серые). Пока i = 0, просмотр начнётся с j = 1.`);
+  for (let j = lo + 1; j <= hi; j++) {
+    cmp++;
+    const v = a[j];
+    if (v < p) {
+      i++;
+      if (i !== j) { [a[i], a[j]] = [a[j], a[i]]; sw++; }
+      push("less", j + 1, i, `j = ${j}: ${v} < ${p}. Зона «меньше» растёт: i = ${i}, элемент ${v} встал на позицию ${i}${i !== j ? ", а прежний житель позиции " + i + " уехал в конец зоны «не меньше»" : ""}.`);
+    } else {
+      push("geq", j + 1, j, `j = ${j}: ${v} не меньше ${p}. Элемент просто присоединяется к зоне «не меньше».`);
+    }
+  }
+  if (lo !== i) { [a[lo], a[i]] = [a[i], a[lo]]; sw++; }
+  const split = [i - lo, 1, hi - i];
+  push("place", hi + 1, -1, `Просмотр кончился. Опорный ${p} меняется с последним элементом зоны «меньше» и встаёт на своё окончательное место i = ${i}. Слева ${i - lo} эл., справа ${hi - i} эл.`, split);
+  return ev;
+}
+
+function buildHoare(src) {
+  const a = src.slice(), n = a.length, lo = 0, hi = n - 1, p = a[(lo + hi) >> 1], ev = [];
+  let i = lo - 1, j = hi + 1, L = lo, R = hi + 1, cmp = 0, sw = 0;
+  const push = (kind, cur, text, split) => ev.push({ kind, a: a.slice(), cmp, sw, ptr: [i, j, L, R], cur, p, text, split });
+  push("start", -1, `Опорное значение p = ${p} (элемент из середины). Левый указатель i пойдёт вправо, правый j — влево, пока не найдут элементы, стоящие не на своей стороне. Строгие сравнения: указатель останавливается и на равных p.`);
+  for (;;) {
+    i++;
+    for (;;) {
+      cmp++;
+      if (a[i] < p) { L = i + 1; push("i_pass", i, `i = ${i}: ${a[i]} < ${p}, элемент слева на месте, i идёт дальше.`); i++; }
+      else { push("i_stop", i, `i остановился на ${i}: ${a[i]} не меньше ${p}, ему место справа.`); break; }
+    }
+    j--;
+    for (;;) {
+      cmp++;
+      if (a[j] > p) { R = j; push("j_pass", j, `j = ${j}: ${a[j]} > ${p}, элемент справа на месте, j идёт дальше.`); j--; }
+      else { push("j_stop", j, `j остановился на ${j}: ${a[j]} не больше ${p}, ему место слева.`); break; }
+    }
+    if (i >= j) break;
+    [a[i], a[j]] = [a[j], a[i]]; sw++; L = i + 1; R = j;
+    push("swap", -1, `i = ${i} < j = ${j}: обмениваем ${a[i]} и ${a[j]}. Теперь слева от i и справа от j всё на своих сторонах.`);
+  }
+  L = j + 1; R = j + 1;
+  const split = [j - lo + 1, 0, hi - j];
+  push("done", -1, `i = ${i} ≥ j = ${j}: указатели встретились. Граница m = ${j}: слева ${j - lo + 1} эл. (все ≤ ${p}), справа ${hi - j} эл. (все ≥ ${p}). Опорный на место не ставится, рекурсия идёт по [0, ${j}] и [${j + 1}, ${hi}].`, split);
+  return ev;
+}
+
+function buildThree(src) {
+  const a = src.slice(), n = a.length, lo = 0, hi = n - 1, p = a[(lo + hi) >> 1], ev = [];
+  let lt = lo, i = lo, gt = hi, cmp = 0, sw = 0;
+  const push = (kind, cur, text, split) => ev.push({ kind, a: a.slice(), cmp, sw, ptr: [lt, i, gt], cur, p, text, split });
+  push("start", -1, `Опорное значение p = ${p}. Зоны: «меньше p» (синяя), «равно p» (зелёная), непросмотренные (серые), «больше p» (оранжевая). Просматриваем элемент a[i] и решаем, в какую зону он идёт.`);
+  while (i <= gt) {
+    cmp++;
+    const v = a[i];
+    if (v < p) {
+      if (lt !== i) { [a[lt], a[i]] = [a[i], a[lt]]; sw++; }
+      lt++; i++;
+      push("less", lt - 1, `${v} < ${p}: меняем с первым равным (или с самим собой), зона «меньше» и зона «равно» сдвигаются вправо.`);
+    } else if (v > p) {
+      if (i !== gt) { [a[i], a[gt]] = [a[gt], a[i]]; sw++; }
+      gt--;
+      push("greater", gt + 1, `${v} > ${p}: уезжает в конец, в зону «больше». На позицию i пришёл ещё не просмотренный элемент, поэтому i не сдвигается.`);
+    } else {
+      i++;
+      push("equal", i - 1, `${v} = ${p}: присоединяется к зоне «равно».`);
+    }
+  }
+  const split = [lt - lo, gt - lt + 1, hi - gt];
+  push("done", -1, `Непросмотренных нет. Слева ${lt - lo} эл. (меньше ${p}), в середине ${gt - lt + 1} эл. (равны ${p}, уже на местах), справа ${hi - gt} эл. (больше ${p}). Рекурсия нужна только для крайних частей.`, split);
+  return ev;
+}
+
+function build(scheme, src) {
+  return scheme === "lomuto" ? buildLomuto(src) : scheme === "hoare" ? buildHoare(src) : buildThree(src);
+}
+
+// Comparisons of the whole sorting (all levels of the recursion) with the same scheme and counting rule.
+function totalCompares(scheme, src) {
+  const a = src.slice(); let cmp = 0;
+  const stack = [[0, a.length - 1]];
+  while (stack.length) {
+    const [lo, hi] = stack.pop();
+    if (lo >= hi) continue;
+    if (scheme === "lomuto") {
+      const p = a[lo]; let i = lo;
+      for (let j = lo + 1; j <= hi; j++) { cmp++; if (a[j] < p) { i++; [a[i], a[j]] = [a[j], a[i]]; } }
+      [a[lo], a[i]] = [a[i], a[lo]];
+      stack.push([lo, i - 1], [i + 1, hi]);
+    } else if (scheme === "hoare") {
+      const p = a[(lo + hi) >> 1]; let i = lo - 1, j = hi + 1;
+      for (;;) {
+        i++; for (;;) { cmp++; if (a[i] < p) i++; else break; }
+        j--; for (;;) { cmp++; if (a[j] > p) j--; else break; }
+        if (i >= j) break;
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      stack.push([lo, j], [j + 1, hi]);
+    } else {
+      const p = a[(lo + hi) >> 1]; let lt = lo, i = lo, gt = hi;
+      while (i <= gt) {
+        cmp++;
+        if (a[i] < p) { [a[lt], a[i]] = [a[i], a[lt]]; lt++; i++; }
+        else if (a[i] > p) { [a[i], a[gt]] = [a[gt], a[i]]; gt--; }
+        else i++;
+      }
+      stack.push([lo, lt - 1], [gt + 1, hi]);
+    }
+  }
+  return cmp;
+}
+
+window.PARTITION_DEMO = { PRESETS, SCHEMES, build, totalCompares };
+
+const $ = id => document.getElementById(id);
+let ev = [], pos = 0, timer = null, base = [];
+
+const LEGENDS = {
+  lomuto: [["pivot", "опорный"], ["less", "меньше p"], ["geq", "не меньше p"], ["unseen", "не просмотрено"]],
+  hoare: [["less", "слева (≤ p)"], ["geq", "справа (≥ p)"], ["unseen", "не просмотрено"]],
+  three: [["less", "меньше p"], ["eq", "равно p"], ["unseen", "не просмотрено"], ["geq", "больше p"]],
+};
+const SW = { pivot: "var(--pivot)", less: "var(--less)", geq: "var(--geq)", eq: "var(--eq)", unseen: "var(--unseen)" };
+
+// Zone of every position at the current event.
+function zones(scheme, e, n) {
+  const z = new Array(n).fill("unseen");
+  if (scheme === "lomuto") {
+    const [i, j] = e.ptr;
+    if (e.kind === "place") {
+      for (let k = 0; k < n; k++) z[k] = k < i ? "less" : k > i ? "geq" : "pivot";
+    } else {
+      z[0] = "pivot";
+      for (let k = 1; k < n; k++) z[k] = k <= i ? "less" : k < j ? "geq" : "unseen";
+    }
+  } else if (scheme === "hoare") {
+    const [, , L, R] = e.ptr;
+    for (let k = 0; k < n; k++) z[k] = k < L ? "less" : k >= R ? "geq" : "unseen";
+  } else {
+    const [lt, i, gt] = e.ptr;
+    for (let k = 0; k < n; k++) z[k] = k < lt ? "less" : k < i ? "eq" : k <= gt ? "unseen" : "geq";
+  }
+  return z;
+}
+
+// Pointer labels under the bars.
+function marks(scheme, e, n) {
+  const m = Array.from({ length: n }, () => []);
+  const put = (k, s) => { if (k >= 0 && k < n) m[k].push(s); };
+  if (scheme === "lomuto") { put(e.ptr[0], "i"); if (e.kind !== "place") put(e.ptr[1], "j"); }
+  else if (scheme === "hoare") { put(e.ptr[0], "i"); put(e.ptr[1], "j"); }
+  else { put(e.ptr[0], "lt"); put(e.ptr[1], "i"); put(e.ptr[2], "gt"); }
+  return m.map(x => x.join(" "));
+}
+
+function grid(el, n) { el.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`; }
+
+function render() {
+  const scheme = $("scheme").value, e = ev[pos], n = base.length, max = Math.max(...base, 1);
+  ["vals", "bars", "idx", "marks"].forEach(id => grid($(id), n));
+  const z = zones(scheme, e, n), h = v => 6 + (v / max) * 94;
+  $("vals").innerHTML = e.a.map(v => `<div>${v}</div>`).join("");
+  $("bars").innerHTML = e.a.map((v, k) => `<div class="bar ${z[k]}${k === e.cur ? " cur" : ""}" style="height:${h(v)}%"></div>`).join("");
+  $("idx").innerHTML = e.a.map((_, k) => `<div>${k}</div>`).join("");
+  $("marks").innerHTML = marks(scheme, e, n).map(s => `<div>${s}</div>`).join("");
+  const pl = $("pline"); pl.style.bottom = h(e.p) + "%";
+  $("plabel").textContent = "p = " + e.p;
+  $("legend").innerHTML = LEGENDS[scheme].map(([c, t]) => `<span><i class="sw" style="background:${SW[c]}"></i>${t}</span>`).join("");
+  $("cmp").textContent = e.cmp; $("sw").textContent = e.sw;
+  if (e.split) {
+    const s = e.split, rest = n - 1, ideal = `${Math.floor(rest / 2)} и ${rest - Math.floor(rest / 2)}`;
+    $("split").textContent = scheme === "three" ? `слева ${s[0]}, равных ${s[1]}, справа ${s[2]}`
+      : scheme === "lomuto" ? `слева ${s[0]}, опорный, справа ${s[2]} (поровну было бы ${ideal})`
+      : `слева ${s[0]}, справа ${s[2]} (поровну было бы ${n / 2} и ${n / 2})`;
+    $("total").textContent = `Вся сортировка этой схемой на этом массиве: ${totalCompares(scheme, base)} сравнений. Для справки: если опорный всё время крайний, выходит n(n−1)/2 = ${n * (n - 1) / 2}.`;
+  } else { $("split").textContent = "Дойдите до конца разбиения."; $("total").textContent = ""; }
+  $("caption").textContent = e.text;
+  $("step").disabled = pos >= ev.length - 1;
+  $("back").disabled = pos <= 0;
+}
+
+// The caption box takes the height of the longest caption of the run at the current width,
+// so the layout does not jump while stepping.
+function fitCaption() {
+  const cap = $("caption"), probe = cap.cloneNode(false);
+  probe.style.cssText = `position:absolute; visibility:hidden; min-height:0; width:${cap.clientWidth}px`;
+  cap.parentNode.appendChild(probe);
+  let h = 0;
+  for (const e of ev) { probe.textContent = e.text; h = Math.max(h, probe.offsetHeight); }
+  probe.remove();
+  cap.style.minHeight = h + "px";
+}
+
+function stop() { if (timer) { clearInterval(timer); timer = null; } $("play").textContent = "играть"; }
+function reset() {
+  stop();
+  base = PRESETS[+$("preset").value].a.slice();
+  ev = build($("scheme").value, base); pos = 0; render(); fitCaption();
+}
+window.addEventListener("resize", fitCaption);
+$("scheme").innerHTML = SCHEMES.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+$("preset").innerHTML = PRESETS.map((p, i) => `<option value="${i}">${p.name}</option>`).join("");
+$("step").onclick = () => { stop(); if (pos < ev.length - 1) { pos++; render(); } };
+$("back").onclick = () => { stop(); if (pos > 0) { pos--; render(); } };
+$("play").onclick = () => {
+  if (timer) { stop(); return; }
+  if (pos >= ev.length - 1) pos = 0;
+  $("play").textContent = "пауза";
+  timer = setInterval(() => { if (pos < ev.length - 1) { pos++; render(); } else stop(); }, 700);
+};
+$("reset").onclick = reset;
+$("scheme").onchange = reset;
+$("preset").onchange = reset;
+reset();
+</script>
+</body>
+</html>

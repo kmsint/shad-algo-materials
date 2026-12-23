@@ -98,12 +98,17 @@ const determined = (perms, q) => perms.every(p => holds(p, q) === holds(perms[0]
 function makeNode(perms, parent) { return { perms, parent, q: null, kids: { yes: null, no: null } }; }
 function filter(node, ans) { return node.perms.filter(p => holds(p, node.q) === (ans === "yes")); }
 
-// Complete tree: always the first question (in the order a<b, b<c, a<c) that still splits the orders.
-const FULL_ORDER = [[0, 1], [1, 2], [0, 2]];
+// Complete tree: insertion sort. Compare a with b, then insert c: first against the larger of the two,
+// then against the smaller one (the first of these questions that still splits the orders).
+function insertionOrder(perms) {
+  if (!determined(perms, [0, 1])) return [[0, 1]];
+  const [small, large] = holds(perms[0], [0, 1]) ? [0, 1] : [1, 0];
+  return [[large, 2], [small, 2]];
+}
 function fullTree(perms, parent) {
   const node = makeNode(perms, parent);
   if (perms.length > 1) {
-    node.q = FULL_ORDER.find(q => !determined(perms, q));
+    node.q = insertionOrder(perms).find(q => !determined(perms, q));
     for (const ans of ["yes", "no"]) node.kids[ans] = fullTree(filter(node, ans), node);
   }
   return node;
@@ -240,7 +245,7 @@ function renderBounds() {
   const rows = [
     ["⌈log₂ n!⌉ — нижняя оценка", String(b.lower), b.lower, "#2563eb"],
     ["n·⌈log₂ n⌉ — сортировка слиянием", String(b.merge), b.merge, "#fdba74"],
-    ["n·log₂ n", b.nlogn.toFixed(1), b.nlogn, "#93c5fd"],
+    ["n·log₂ n", b.nlogn.toFixed(1).replace(".", ","), b.nlogn, "#93c5fd"],
   ];
   $("bars").innerHTML = rows.map(([t, v, x, c]) =>
     `<div class="brow"><div class="lab"><span>${t}</span><b>${v}</b></div><div class="track"><div class="fill" style="width:${(100 * x / max).toFixed(1)}%;background:${c}"></div></div></div>`).join("");

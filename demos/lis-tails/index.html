@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIS: хвосты и двоичный поиск</title>
+<style>
+  :root { --fg:#1f2430; --muted:#6b7280; --accent:#2563eb; --node:#dbeafe; --path:#fef3c7; --path-fg:#b45309; --src:#16a34a; --src-bg:#dcfce7; --bad:#dc2626; --bg:#ffffff; --panel:#f5f7fb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 10px 0 2px; }
+  .controls { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; background: var(--panel); padding: 10px 12px; border-radius: 8px; }
+  label { display:block; font-size: 14px; }
+  select { font: inherit; padding: 4px 6px; width: 100%; margin-top: 2px; min-height: 40px; }
+  .buttons { display:flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
+  .buttons.tabs { margin: 0 0 10px; }
+  button { font: inherit; padding: 8px 12px; min-height: 40px; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.sel { background: var(--node); box-shadow: inset 0 0 0 2px var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .strip { display:grid; gap: 2px; }
+  .cell { text-align:center; padding: 6px 0; border-radius: 6px; background: var(--panel); font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; min-height: 32px; }
+  .cell.todo { opacity: .45; }
+  .cell.ghost { background: transparent; box-shadow: inset 0 0 0 1px #d1d5db; color: transparent; }
+  .cell.win { background: var(--node); }
+  .cell.mid { background: var(--node); box-shadow: inset 0 0 0 2px var(--accent); }
+  .cell.found { background: var(--src-bg); box-shadow: inset 0 0 0 2px var(--src); }
+  .cell.off { box-shadow: none; }
+  .cell.ghost.found { background: var(--src-bg); color: transparent; }
+  .cell.cur { box-shadow: inset 0 0 0 2px var(--accent); background: var(--node); }
+  .cell.chain { background: var(--path); color: var(--path-fg); }
+  .sub { display:grid; gap: 2px; font-size: 11px; color: var(--muted); text-align:center; min-height: 15px; font-variant-numeric: tabular-nums; }
+  .sub.m { color: var(--accent); font-weight: 600; }
+  .box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; margin-top: 10px; font-size: 14px; }
+  .box h2 { margin: 0 0 6px; }
+  .ops { display:flex; flex-wrap: wrap; gap: 6px; min-height: 30px; align-items: center; }
+  .chip { padding: 3px 8px; border-radius: 12px; background: var(--panel); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .chip.k { background: var(--path); color: var(--path-fg); }
+  .caption { font-size: 14px; margin-top: 10px; min-height: 4.4em; background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+  .legend { margin-top: 8px; }
+  .legend span { display:inline-block; margin-right: 14px; font-size: 13px; color: var(--muted); }
+  .sw { display:inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+  @media (max-width: 480px) { .wrap { padding: 8px; } .cell { font-size: 13px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>LIS за O(n log n): хвосты и двоичный поиск</h1>
+  <div class="buttons tabs">
+    <button id="m-strict" class="sel" aria-pressed="true">Строго (bisect_left)</button>
+    <button id="m-non" aria-pressed="false">Нестрого (bisect_right)</button>
+  </div>
+  <div class="controls">
+    <label>Массив
+      <select id="preset"></select>
+    </label>
+  </div>
+  <div class="buttons">
+    <button id="step" class="primary">Шаг</button>
+    <button id="all">До конца</button>
+    <button id="reset">Сбросить</button>
+  </div>
+  <h2>a — массив (под числами индексы, ниже prev)</h2>
+  <div class="sub m" id="xmark"></div>
+  <div class="strip" id="arr"></div>
+  <div class="sub" id="idx"></div>
+  <div class="sub" id="prev"></div>
+  <h2>t — хвосты (под ними lo, hi и pos)</h2>
+  <div class="strip" id="tails"></div>
+  <div class="sub m" id="lo"></div>
+  <div class="sub m" id="hi"></div>
+  <div class="sub" id="pos"></div>
+  <div class="legend" id="legend"></div>
+  <div class="box">
+    <h2 id="res-h">Цепочка, восстановленная по prev</h2>
+    <div class="ops" id="res"></div>
+  </div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+</div>
+<script>
+// Fixed arrays only: the demo never takes the student's data, so it cannot answer a task.
+const PRESETS = [
+  [9, 4, 7, 2, 8, 1, 5, 3, 10, 6],
+  [4, 6, 4, 6, 5, 5, 7, 3, 7, 8],
+  [6, 11, 4, 9, 2, 8, 5, 12, 1, 7, 10, 3],
+];
+const $ = id => document.getElementById(id);
+let strict = true, arr = [], ev = [], pos = 0;
+
+// Whole run as events, so «Шаг» only replays them. Indices are 0-based as in the lesson; prev = -1 means no predecessor.
+function build(a, strict) {
+  const out = [], t = [], ps = [], prev = Array(a.length).fill(-1);
+  const fn = strict ? "bisect_left" : "bisect_right";
+  const snap = (kind, i, lo, hi, mid, p, text, chain) => out.push({ kind, i, lo, hi, mid, p, t: [...t], ps: [...ps], prev: [...prev], text, chain: chain || [] });
+  snap("start", -1, null, null, null, null, `Массив t хвостов пуст. Для каждого x по порядку найдём двоичным поиском ${fn}(t, x) и допишем x или заменим хвост.`);
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    let lo = 0, hi = t.length;
+    snap("x", i, lo, hi, null, null, strict
+      ? `Пришло x = ${x} (индекс ${i}). Ищем p — число хвостов строго меньше x. Окно поиска: lo = 0, hi = ${hi}.`
+      : `Пришло x = ${x} (индекс ${i}). Ищем p — число хвостов не больше x. Окно поиска: lo = 0, hi = ${hi}.`);
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const goRight = strict ? t[mid] < x : !(x < t[mid]);
+      const cmp = strict ? (goRight ? `t[${mid}] = ${t[mid]} < ${x}` : `t[${mid}] = ${t[mid]} ≥ ${x}`) : (goRight ? `t[${mid}] = ${t[mid]} ≤ ${x}` : `t[${mid}] = ${t[mid]} > ${x}`);
+      if (goRight) lo = mid + 1; else hi = mid;
+      snap("bs", i, lo, hi, mid, null, `mid = ${mid}: ${cmp}. ` + (goRight ? `Этот хвост нам подходит, ответ правее: lo = ${lo}.` : `Этот хвост слишком большой, ответ не правее: hi = ${hi}.`));
+    }
+    const p = lo, appended = p === t.length;
+    prev[i] = p ? ps[p - 1] : -1;
+    const pv = p ? `prev[${i}] = pos[${p - 1}] = ${ps[p - 1]}` : `prev[${i}] = −1: предшественника нет`;
+    if (appended) { t.push(x); ps.push(i); } else { t[p] = x; ps[p] = i; }
+    snap("act", i, lo, hi, null, p, `lo = hi = ${p}: позиция найдена. ` + (appended
+      ? `Дописываем: t[${p}] = ${x}, длина t выросла до ${t.length}. ${pv}.`
+      : `Заменяем хвост: t[${p}] = ${x}, длина t осталась ${t.length}. ${pv}. Обновляется и pos[${p}] = ${i}.`));
+  }
+  // Is t itself a subsequence of a? Usually not: the tails were set at different moments.
+  let k = 0; for (const v of a) if (k < t.length && v === t[k]) k++;
+  const isSub = k === t.length;
+  snap("end", a.length - 1, null, null, null, null, `Массив пройден. Длина t равна ${t.length}: это длина ${strict ? "возрастающей" : "неубывающей"} подпоследовательности. ` + (isSub
+    ? `Здесь t = [${t.join(", ")}] случайно оказался подпоследовательностью, но в общем случае это не так.`
+    : `Но сам t = [${t.join(", ")}] подпоследовательностью не является: хвосты записаны в разное время. Цепочку даёт prev.`));
+  const chain = [];
+  for (let j = ps[ps.length - 1]; j !== -1; j = prev[j]) chain.push(j);
+  chain.reverse();
+  snap("restore", a.length - 1, null, null, null, null, `Идём назад: от pos[${t.length - 1}] = ${chain[chain.length - 1]} по prev до −1 и разворачиваем. Цепочка: ${chain.map(j => a[j]).join(", ")} (индексы ${chain.join(", ")}). Она ${strict ? "строго возрастает" : "не убывает"} и идёт слева направо.`, chain);
+  return out;
+}
+
+const row = (el, n, html) => { el.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`; el.innerHTML = html; };
+
+function render() {
+  const e = ev[pos], n = arr.length, N = n + 1;
+  const inChain = new Set(e.chain);
+  row($("xmark"), N, Array.from({ length: N }, (_, i) => `<div>${e.kind !== "end" && e.kind !== "restore" && e.kind !== "start" && i === e.i ? "x" : ""}</div>`).join(""));
+  row($("arr"), N, Array.from({ length: N }, (_, i) => {
+    if (i >= n) return `<div class="cell ghost off">0</div>`;
+    const cls = ["cell"];
+    const active = e.kind === "x" || e.kind === "bs" || e.kind === "act";
+    if (i > e.i || (e.kind === "start")) cls.push("todo");
+    if (active && i === e.i) cls.push("cur");
+    if (inChain.has(i)) cls.push("chain");
+    return `<div class="${cls.join(" ")}">${arr[i]}</div>`;
+  }).join(""));
+  row($("idx"), N, Array.from({ length: N }, (_, i) => `<div>${i < n ? i : ""}</div>`).join(""));
+  row($("prev"), N, Array.from({ length: N }, (_, i) => `<div>${i < n && i <= e.i && e.kind !== "start" && (i < e.i || e.kind === "act" || e.kind === "end" || e.kind === "restore") ? "←" + e.prev[i] : ""}</div>`).join(""));
+  const searching = e.kind === "x" || e.kind === "bs";
+  row($("tails"), N, Array.from({ length: N }, (_, k) => {
+    const cls = ["cell"];
+    const real = k < e.t.length;
+    if (!real) cls.push("ghost");
+    if (k > e.t.length) cls.push("off");
+    if (searching && e.lo !== null && k >= e.lo && k < e.hi) cls.push("win");
+    if (e.kind === "bs" && k === e.mid) cls.push("mid");
+    if (e.kind === "act" && k === e.p) cls.push("found");
+    return `<div class="${cls.join(" ")}">${real ? e.t[k] : 0}</div>`;
+  }).join(""));
+  const showLH = e.lo !== null && (searching || e.kind === "act");
+  row($("lo"), N, Array.from({ length: N }, (_, k) => `<div>${showLH && k === e.lo ? "lo" : ""}</div>`).join(""));
+  row($("hi"), N, Array.from({ length: N }, (_, k) => `<div>${showLH && k === e.hi ? "hi" : ""}</div>`).join(""));
+  row($("pos"), N, Array.from({ length: N }, (_, k) => `<div>${k < e.ps.length ? e.ps[k] : ""}</div>`).join(""));
+  $("legend").innerHTML = `<span><i class="sw" style="background:var(--node)"></i>окно поиска [lo, hi)</span><span><i class="sw" style="background:var(--node);box-shadow:inset 0 0 0 2px var(--accent)"></i>mid / текущий x</span><span><i class="sw" style="background:var(--src-bg);box-shadow:inset 0 0 0 2px var(--src)"></i>найденная позиция</span><span><i class="sw" style="background:var(--path)"></i>цепочка</span>`;
+  $("res").innerHTML = e.kind === "restore"
+    ? e.chain.map(j => `<span class="chip k">${arr[j]}</span>`).join("") + `<span class="chip">длина ${e.chain.length}</span>`
+    : `<span class="chip">пока пусто</span>`;
+  $("caption").textContent = e.text;
+  $("step").disabled = pos >= ev.length - 1;
+  $("all").disabled = pos >= ev.length - 1;
+}
+
+// The caption box takes the height of the longest caption of the run at the current width, so the layout does not jump.
+function fitCaption() {
+  const cap = $("caption"), probe = cap.cloneNode(false);
+  probe.style.cssText = `position:absolute; visibility:hidden; min-height:0; width:${cap.clientWidth}px`;
+  cap.parentNode.appendChild(probe);
+  let h = 0;
+  for (const e of ev) { probe.textContent = e.text; h = Math.max(h, probe.offsetHeight); }
+  probe.remove();
+  cap.style.minHeight = h + "px";
+}
+
+function reset() {
+  arr = [...PRESETS[+$("preset").value]];
+  ev = build(arr, strict); pos = 0; render(); fitCaption();
+}
+function setMode(s) {
+  strict = s;
+  $("m-strict").classList.toggle("sel", s); $("m-strict").setAttribute("aria-pressed", s);
+  $("m-non").classList.toggle("sel", !s); $("m-non").setAttribute("aria-pressed", !s);
+  reset();
+}
+window.addEventListener("resize", fitCaption);
+$("preset").innerHTML = PRESETS.map((p, i) => `<option value="${i}">${p.join(", ")}</option>`).join("");
+$("step").onclick = () => { if (pos < ev.length - 1) { pos++; render(); } };
+$("all").onclick = () => { pos = ev.length - 1; render(); };
+$("reset").onclick = reset;
+$("preset").onchange = reset;
+$("m-strict").onclick = () => setMode(true);
+$("m-non").onclick = () => setMode(false);
+reset();
+</script>
+</body>
+</html>

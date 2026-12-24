@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Таблица ДП: редакционное расстояние и LCS</title>
+<style>
+  :root { --fg:#1f2430; --muted:#6b7280; --accent:#2563eb; --node:#dbeafe; --path:#fef3c7; --path-fg:#b45309; --src:#16a34a; --src-bg:#dcfce7; --bg:#ffffff; --panel:#f5f7fb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
+  .controls { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; background: var(--panel); padding: 10px 12px; border-radius: 8px; }
+  label { display:block; font-size: 14px; }
+  select { font: inherit; padding: 4px 6px; width: 100%; margin-top: 2px; min-height: 40px; }
+  .buttons { display:flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
+  .buttons.tabs { margin: 0 0 10px; }
+  button { font: inherit; padding: 8px 12px; min-height: 40px; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.sel { background: var(--node); box-shadow: inset 0 0 0 2px var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .tbox { border: 1px solid #e5e7eb; border-radius: 8px; padding: 4px; overflow-x: auto; }
+  .grid { display:grid; gap: 2px; width: 100%; }
+  .h { text-align:center; font-size: 14px; font-weight: 600; color: var(--muted); align-self: center; }
+  .c { text-align:center; border-radius: 6px; background: var(--panel); font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; min-height: 38px; padding-top: 3px; line-height: 1.2; }
+  .c i { display:block; font-style: normal; font-size: 11px; font-weight: 400; color: var(--muted); height: 13px; }
+  .c.empty { color: transparent; background: #fafbfd; }
+  .c.empty i { visibility: hidden; }
+  .c.nb { background: var(--node); }
+  .c.src { background: var(--src-bg); box-shadow: inset 0 0 0 2px var(--src); }
+  .c.path { background: var(--path); color: var(--path-fg); }
+  .c.cur { background: var(--node); box-shadow: inset 0 0 0 2px var(--accent); }
+  .c.cur.path { background: var(--path); }
+  .legend span { display:inline-block; margin-right: 14px; font-size: 13px; color: var(--muted); }
+  .sw { display:inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+  .box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; margin-top: 10px; font-size: 14px; }
+  .ops { display:flex; flex-wrap: wrap; gap: 6px; min-height: 30px; align-items: center; }
+  .chip { padding: 3px 8px; border-radius: 12px; background: var(--panel); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .chip.k { background: var(--path); color: var(--path-fg); }
+  .caption { font-size: 14px; margin-top: 10px; min-height: 4.4em; background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+  .legend { margin-top: 6px; }
+  @media (max-width: 480px) { .wrap { padding: 8px; } .c { font-size: 13px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Таблица ДП: как заполняется и как читается путь</h1>
+  <div class="buttons tabs">
+    <button id="m-edit" class="sel" aria-pressed="true">Редакционное расстояние</button>
+    <button id="m-lcs" aria-pressed="false">LCS</button>
+  </div>
+  <div class="controls">
+    <label>Пара строк (строки таблицы — a, столбцы — b)
+      <select id="preset"></select>
+    </label>
+  </div>
+  <div class="buttons">
+    <button id="step" class="primary">Шаг</button>
+    <button id="all">Заполнить всё</button>
+    <button id="walk">Обратный ход</button>
+    <button id="reset">Сбросить</button>
+  </div>
+  <div class="tbox"><div class="grid" id="grid" role="table" aria-label="Таблица ДП"></div></div>
+  <div class="legend" id="legend"></div>
+  <div class="box">
+    <h2 id="res-h"></h2>
+    <div class="ops" id="res"></div>
+  </div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+</div>
+<script>
+// Fixed pairs only: the demo never takes the student's strings, so it cannot answer a task.
+const PRESETS = [
+  ["молния", "колония"],
+  ["самокат", "таракан"],
+  ["garden", "danger"],
+  ["скрипка", "марка"],
+];
+const $ = id => document.getElementById(id);
+const ARROW = { diag: "↖", up: "↑", left: "←" };
+let mode = "edit", a = "", b = "", T = [], FROM = [], order = [], filled = 0, phase = "fill", walkK = 0, path = [];
+
+const sub = (s, i, j) => `${s}<sub>${i},${j}</sub>`;
+
+// Whole table up front; «Шаг» only reveals it. FROM[i][j] is the «откуда пришли» byte of the lesson:
+// edit distance prefers diagonal, then up, then left (the order of restore in 9.4); LCS takes the diagonal on equal letters,
+// otherwise the neighbour with the larger value, up on a tie.
+function compute() {
+  const n = a.length, m = b.length;
+  T = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0));
+  FROM = Array.from({ length: n + 1 }, () => Array(m + 1).fill(null));
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+    if (mode === "edit") {
+      if (i === 0 || j === 0) { T[i][j] = i + j; FROM[i][j] = i === 0 ? (j === 0 ? null : "left") : "up"; continue; }
+      const dg = T[i - 1][j - 1] + (a[i - 1] !== b[j - 1] ? 1 : 0), up = T[i - 1][j] + 1, lf = T[i][j - 1] + 1;
+      T[i][j] = Math.min(dg, up, lf);
+      FROM[i][j] = T[i][j] === dg ? "diag" : T[i][j] === up ? "up" : "left";
+    } else {
+      if (i === 0 || j === 0) { T[i][j] = 0; continue; }
+      if (a[i - 1] === b[j - 1]) { T[i][j] = T[i - 1][j - 1] + 1; FROM[i][j] = "diag"; }
+      else if (T[i - 1][j] >= T[i][j - 1]) { T[i][j] = T[i - 1][j]; FROM[i][j] = "up"; }
+      else { T[i][j] = T[i][j - 1]; FROM[i][j] = "left"; }
+    }
+  }
+  order = [];
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) order.push([i, j]);
+  // Walk back from the corner. Edit distance ends at (0, 0), LCS on the first row or column.
+  path = [];
+  let i = n, j = m;
+  while (mode === "edit" ? (i || j) : (i && j)) {
+    const dir = FROM[i][j], eq = i && j && a[i - 1] === b[j - 1];
+    const di = dir === "left" ? 0 : 1, dj = dir === "up" ? 0 : 1;
+    let op = null;
+    if (mode === "edit") op = dir === "diag" ? (eq ? "=" : "R") : dir === "up" ? "D" : "I";
+    else if (dir === "diag") op = "=";
+    path.push({ i, j, dir, op, ni: i - di, nj: j - dj });
+    i -= di; j -= dj;
+  }
+}
+
+function nbOf(i, j) {
+  if (mode === "lcs" && a[i - 1] === b[j - 1]) return ["diag"];
+  return mode === "edit" ? ["diag", "up", "left"] : ["up", "left"];
+}
+const pos = (dir, i, j) => dir === "diag" ? [i - 1, j - 1] : dir === "up" ? [i - 1, j] : [i, j - 1];
+
+function fillText(k) {
+  const n = a.length, m = b.length;
+  if (k === 0) return mode === "edit"
+    ? `Первая строка и первый столбец известны сразу: ${sub("d", "i", 0)} = i, ${sub("d", 0, "j")} = j. Нажмите «Шаг»: заполним клетку (1, 1), потом строка за строкой.`
+    : `Первая строка и первый столбец нулевые: с пустой строкой общей части нет. Нажмите «Шаг»: заполним клетку (1, 1), потом строка за строкой.`;
+  const [i, j] = order[k - 1], x = a[i - 1], y = b[j - 1], v = T[i][j], d = FROM[i][j];
+  const head = `Клетка (${i}, ${j}): a<sub>${i}</sub> = «${x}», b<sub>${j}</sub> = «${y}».`;
+  const tail = k === order.length ? (mode === "edit"
+    ? ` Таблица заполнена: ${sub("d", n, m)} = ${T[n][m]}. Нажмите «Обратный ход».`
+    : ` Таблица заполнена: LCS = ${T[n][m]}. Нажмите «Обратный ход».`) : "";
+  if (mode === "edit") {
+    const dg = T[i - 1][j - 1] + (x !== y ? 1 : 0), up = T[i - 1][j] + 1, lf = T[i][j - 1] + 1;
+    return `${head} Диагональ: ${sub("d", i - 1, j - 1)} + [${x} ≠ ${y}] = ${dg}. Вверх: ${sub("d", i - 1, j)} + 1 = ${up}. Влево: ${sub("d", i, j - 1)} + 1 = ${lf}. Минимум ${v}, пришли ${ARROW[d]}.${tail}`;
+  }
+  if (x === y) return `${head} Буквы равны: ${sub("c", i, j)} = ${sub("c", i - 1, j - 1)} + 1 = ${v}, пришли ↖.${tail}`;
+  return `${head} Буквы разные: ${sub("c", i, j)} = max(${sub("c", i - 1, j)}, ${sub("c", i, j - 1)}) = max(${T[i - 1][j]}, ${T[i][j - 1]}) = ${v}, пришли ${ARROW[d]}.${tail}`;
+}
+
+const NAME = { "=": "совпало", R: "замена", D: "удаление", I: "вставка" };
+function opText(p) {
+  const x = a[p.i - 1], y = b[p.j - 1];
+  if (p.op === "=") return `a<sub>${p.i}</sub> = b<sub>${p.j}</sub> = «${x}», шаг по диагонали без правки (<b>=</b>)`;
+  if (p.op === "R") return `заменить «${x}» на «${y}» (<b>R</b>)`;
+  if (p.op === "D") return `удалить «${x}» (<b>D</b>)`;
+  return `вставить «${y}» (<b>I</b>)`;
+}
+function walkText(k) {
+  const n = a.length, m = b.length;
+  if (k === 0) return `Идём из угла (${n}, ${m}) назад: в каждой клетке стрелка «откуда пришли» говорит, какой шаг дал её значение. Нажимайте «Шаг».`;
+  const p = path[k - 1], v = T[p.i][p.j];
+  let s = `Клетка (${p.i}, ${p.j}) = ${v}, стрелка ${ARROW[p.dir]}: `;
+  if (mode === "edit") s += opText(p) + ".";
+  else if (p.dir === "diag") s += `буквы равны, берём «${a[p.i - 1]}» в LCS и идём по диагонали.`;
+  else s += `буква не берётся, уходим в соседнюю клетку с большим значением.`;
+  if (k === path.length) s += mode === "edit"
+    ? ` Дошли до (0, 0). Правок: ${path.filter(q => q.op !== "=").length} = ${sub("d", n, m)}. Прочитайте список слева направо.`
+    : ` Дошли до границы таблицы. Букв в LCS: ${path.filter(q => q.op === "=").length} = ${sub("c", n, m)}. Прочитайте буквы слева направо.`;
+  return s;
+}
+function captionNow() { return phase === "fill" ? fillText(filled) : walkText(walkK); }
+
+function render() {
+  const n = a.length, m = b.length, g = $("grid");
+  g.style.gridTemplateColumns = `minmax(18px, 0.6fr) repeat(${m + 1}, minmax(30px, 1fr))`;
+  const cur = phase === "fill" ? (filled ? order[filled - 1] : null) : (walkK < path.length ? [path[walkK].i, path[walkK].j] : null);
+  const cls = Array.from({ length: n + 1 }, () => Array(m + 1).fill(""));
+  const mark = (i, j, c) => { cls[i][j] += " " + c; };
+  const done = new Set();
+  if (phase === "fill" && cur) {
+    const [i, j] = cur;
+    for (const d of nbOf(i, j)) { const [pi, pj] = pos(d, i, j); mark(pi, pj, d === FROM[i][j] ? "src" : "nb"); }
+    mark(i, j, "cur");
+  }
+  if (phase === "walk") {
+    for (let k = 0; k < walkK; k++) mark(path[k].i, path[k].j, "path");
+    if (walkK > 0) { const q = path[walkK - 1]; mark(q.ni, q.nj, "path"); }
+    if (walkK < path.length) { const q = path[walkK]; mark(q.i, q.j, "cur"); const [pi, pj] = pos(q.dir, q.i, q.j); mark(pi, pj, "src"); }
+    else if (walkK === path.length) { const q = path[path.length - 1]; mark(q.ni, q.nj, "cur"); }
+  }
+  let h = `<div class="h"></div><div class="h"></div>` + [...b].map(ch => `<div class="h" role="columnheader">${ch}</div>`).join("");
+  for (let i = 0; i <= n; i++) {
+    h += `<div class="h" role="rowheader">${i ? a[i - 1] : ""}</div>`;
+    for (let j = 0; j <= m; j++) {
+      const base = i === 0 || j === 0;
+      const shown = base || (phase === "walk") || order.findIndex(([x, y]) => x === i && y === j) < filled;
+      const arrow = shown && !base && FROM[i][j] ? ARROW[FROM[i][j]] : "";
+      h += `<div class="c${shown ? "" : " empty"}${cls[i][j]}" role="cell">${shown ? T[i][j] : "0"}<i>${arrow}</i></div>`;
+    }
+  }
+  g.innerHTML = h;
+  $("legend").innerHTML = phase === "fill"
+    ? `<span><i class="sw" style="background:var(--node);box-shadow:inset 0 0 0 2px var(--accent)"></i>текущая клетка</span><span><i class="sw" style="background:var(--node)"></i>соседи, которые читает формула</span><span><i class="sw" style="background:var(--src-bg);box-shadow:inset 0 0 0 2px var(--src)"></i>откуда пришли</span>`
+    : `<span><i class="sw" style="background:var(--node);box-shadow:inset 0 0 0 2px var(--accent)"></i>текущая клетка</span><span><i class="sw" style="background:var(--src-bg);box-shadow:inset 0 0 0 2px var(--src)"></i>куда ведёт стрелка</span><span><i class="sw" style="background:var(--path)"></i>пройденный путь</span>`;
+  // Result: ops (edit) or letters (LCS), collected from the end while walking back.
+  const got = path.slice(0, phase === "walk" ? walkK : 0).reverse();
+  const fin = phase === "walk" && walkK === path.length;
+  if (mode === "edit") {
+    $("res-h").textContent = "Список правок (читается слева направо)";
+    $("res").innerHTML = phase === "walk" ? (fin ? "" : `<span class="chip">…</span>`) + got.map(p => `<span class="chip${p.op === "=" ? "" : " k"}">${p.op} ${p.op === "R" ? a[p.i - 1] + "→" + b[p.j - 1] : p.op === "D" ? a[p.i - 1] : p.op === "I" ? b[p.j - 1] : a[p.i - 1]}</span>`).join("") : `<span class="chip">пока пусто</span>`;
+    if (fin) $("res").insertAdjacentHTML("beforeend", `<span class="chip">строка: <b>${got.map(p => p.op).join("")}</b></span>`);
+  } else {
+    $("res-h").textContent = "LCS (читается слева направо)";
+    const letters = got.filter(p => p.op === "=").map(p => a[p.i - 1]);
+    $("res").innerHTML = phase === "walk" ? (fin ? "" : `<span class="chip">…</span>`) + letters.map(c => `<span class="chip k">${c}</span>`).join("") + (fin ? `<span class="chip">«${letters.join("")}», длина ${letters.length}</span>` : "") : `<span class="chip">пока пусто</span>`;
+  }
+  $("caption").innerHTML = captionNow();
+  const filledAll = filled === order.length;
+  $("step").disabled = phase === "fill" ? filledAll : walkK >= path.length;
+  $("all").disabled = phase !== "fill" || filledAll;
+  $("walk").disabled = !filledAll || phase === "walk";
+}
+
+// The caption box takes the height of the longest caption of the run at the current width, so the layout does not jump.
+function fitCaption() {
+  const cap = $("caption"), probe = cap.cloneNode(false);
+  probe.style.cssText = `position:absolute; visibility:hidden; min-height:0; width:${cap.clientWidth}px`;
+  cap.parentNode.appendChild(probe);
+  let h = 0;
+  const texts = [];
+  for (let k = 0; k <= order.length; k++) texts.push(fillText(k));
+  for (let k = 0; k <= path.length; k++) texts.push(walkText(k));
+  for (const t of texts) { probe.innerHTML = t; h = Math.max(h, probe.offsetHeight); }
+  probe.remove();
+  cap.style.minHeight = h + "px";
+}
+
+function reset() {
+  [a, b] = PRESETS[+$("preset").value];
+  phase = "fill"; filled = 0; walkK = 0;
+  compute(); render(); fitCaption();
+}
+function setMode(m) {
+  mode = m;
+  $("m-edit").classList.toggle("sel", m === "edit"); $("m-edit").setAttribute("aria-pressed", m === "edit");
+  $("m-lcs").classList.toggle("sel", m === "lcs"); $("m-lcs").setAttribute("aria-pressed", m === "lcs");
+  reset();
+}
+window.addEventListener("resize", fitCaption);
+$("preset").innerHTML = PRESETS.map((p, i) => `<option value="${i}">${p[0]} → ${p[1]}</option>`).join("");
+$("step").onclick = () => {
+  if (phase === "fill") { if (filled < order.length) filled++; }
+  else if (walkK < path.length) walkK++;
+  render();
+};
+$("all").onclick = () => { if (phase === "fill") { filled = order.length; render(); } };
+$("walk").onclick = () => { if (filled === order.length) { phase = "walk"; walkK = 0; render(); } };
+$("reset").onclick = reset;
+$("preset").onchange = reset;
+$("m-edit").onclick = () => setMode("edit");
+$("m-lcs").onclick = () => setMode("lcs");
+reset();
+</script>
+</body>
+</html>
